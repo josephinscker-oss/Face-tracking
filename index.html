@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Face Mirror</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,system-ui,sans-serif;background:#f3e9dc}
+#stage{position:fixed;inset:0}
+svg{width:100%;height:100%;display:block}
+#cam{position:fixed;right:10px;top:10px;width:90px;border-radius:10px;opacity:.85;display:none;z-index:5}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(243,233,220,.95);z-index:20;text-align:center;padding:24px;color:#444}
+#start button,#bar button{font-size:17px;padding:12px 22px;border:0;border-radius:14px;background:#5f6b75;color:#fff}
+#msg{font-size:14px;max-width:300px}
+#bar{position:fixed;left:0;right:0;bottom:0;z-index:10;padding:8px 10px calc(8px + env(safe-area-inset-bottom));display:flex;gap:8px;justify-content:center}
+#bar button{font-size:14px;padding:9px 14px;opacity:.85}
+#panel{position:fixed;left:0;right:0;bottom:0;max-height:62%;overflow:auto;background:rgba(255,255,255,.96);border-radius:18px 18px 0 0;padding:14px 16px calc(70px + env(safe-area-inset-bottom));z-index:9;display:none;box-shadow:0 -4px 20px rgba(0,0,0,.2);color:#333}
+#panel h4{margin:12px 0 4px;font-size:13px;text-transform:uppercase;color:#888}
+#panel label{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px;margin:7px 0}
+#panel input[type=range]{width:55%}
+#panel input[type=color]{width:44px;height:30px;border:0;background:none}
+.hide #bar,.hide #panel,.hide #cam{display:none!important}
+</style></head>
+<body>
+<div id="stage">
+<svg id="svg" viewBox="0 0 745 503" preserveAspectRatio="xMidYMid meet">
+  <rect id="bg" x="-2000" y="-2000" width="5000" height="5000" fill="#f3e9dc"/>
+  <g id="head">
+    <g id="eL"><clipPath id="cL"><circle r="150"/></clipPath>
+      <circle id="oL" r="150" fill="#f6efdf"/>
+      <g clip-path="url(#cL)"><ellipse id="pL" rx="105" ry="150" fill="#7a8791"/></g>
+      <circle r="150" fill="none" id="rL" stroke="#a9a5a8" stroke-width="3"/></g>
+    <g id="eR"><clipPath id="cR"><circle r="150"/></clipPath>
+      <circle id="oR" r="150" fill="#f6efdf"/>
+      <g clip-path="url(#cR)"><ellipse id="pR" rx="105" ry="150" fill="#626b74"/></g>
+      <circle r="150" fill="none" id="rR" stroke="#a9a5a8" stroke-width="3"/>
+      <path id="spark" d="M0 -9 L6 0 L0 9 L-6 0Z" fill="#f4a9c8"/></g>
+    <path id="brL" fill="none" stroke-linecap="round"/>
+    <path id="brR" fill="none" stroke-linecap="round"/>
+    <path id="mouth" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg></div>
+<video id="cam" playsinline muted></video>
+
+<div id="start"><div style="font-size:22px;font-weight:600">Face Mirror</div>
+<div id="msg">Tap start, allow the camera, and the face will copy your expressions. Everything runs on your phone.</div>
+<button id="go">Start camera</button></div>
+
+<div id="panel"></div>
+<div id="bar"><button id="bSet">Customise</button><button id="bHide">Hide UI</button><button id="bFlip">Flip cam</button></div>
+
+<script type="module">
+const S = {
+  bg:"#f3e9dc", ring:"#a9a5a8", ringW:3, fill:"#f6efdf", pupL:"#7a8791", pupR:"#626b74",
+  eyeSize:1, spacing:0, pupSize:1, gaze:1, blink:1, sparkle:1, sparkCol:"#f4a9c8",
+  mouthCol:"#a9a5a8", mouthW:3, mouthSize:1, brows:0, browCol:"#8d8890", head:1, smooth:.5, mirror:1, preview:0, facing:"user"
+};
+try{Object.assign(S,JSON.parse(localStorage.getItem("fm")||"{}"))}catch(e){}
+const $=id=>document.getElementById(id);
+const save=()=>{try{localStorage.setItem("fm",JSON.stringify(S))}catch(e){}};
+
+// ---------- customisation panel ----------
+const defs=[
+ ["Colours"],
+ ["bg","Background","c"],["ring","Eye outline","c"],["fill","Eye white","c"],["pupL","Left pupil","c"],["pupR","Right pupil","c"],["mouthCol","Mouth","c"],["browCol","Eyebrows","c"],["sparkCol","Sparkle","c"],
+ ["Shape"],
+ ["eyeSize","Eye size",.6,1.5,.01],["spacing","Eye spacing",-80,120,1],["pupSize","Pupil size",.5,1.3,.01],["ringW","Outline thickness",0,14,.5],["mouthW","Mouth thickness",1,14,.5],["mouthSize","Mouth size",.5,2,.01],["sparkle","Sparkle size (0 = off)",0,2,.1],["brows","Eyebrows (0 = off)",0,1,1],
+ ["Tracking"],
+ ["gaze","Eye movement",0,2,.05],["blink","Blink strength",.3,1.5,.05],["head","Head movement",0,2,.05],["smooth","Smoothing",0,.9,.01],["mirror","Mirror (1 = on)",0,1,1],["preview","Show camera preview",0,1,1]
+];
+const panel=$("panel");
+defs.forEach(d=>{
+  if(d.length===1){const h=document.createElement("h4");h.textContent=d[0];panel.appendChild(h);return}
+  const l=document.createElement("label");l.append(d[1]);const i=document.createElement("input");
+  if(d[2]==="c"){i.type="color";i.value=S[d[0]];i.oninput=()=>{S[d[0]]=i.value;save()}}
+  else{i.type="range";i.min=d[2];i.max=d[3];i.step=d[4];i.value=S[d[0]];i.oninput=()=>{S[d[0]]=+i.value;save();if(d[0]==="preview")$("cam").style.display=S.preview?"block":"none"}}
+  l.appendChild(i);panel.appendChild(l);
+});
+const rb=document.createElement("button");rb.textContent="Reset all";rb.style.cssText="margin-top:14px;padding:10px 16px;border-radius:12px;border:0;background:#ddd";
+rb.onclick=()=>{localStorage.removeItem("fm");location.reload()};panel.appendChild(rb);
+$("bSet").onclick=()=>{panel.style.display=panel.style.display==="block"?"none":"block"};
+$("bHide").onclick=()=>{document.body.classList.add("hide")};
+document.addEventListener("click",e=>{if(document.body.classList.contains("hide")&&e.target.id!=="go")document.body.classList.remove("hide")});
+
+// ---------- rendering ----------
+const st={bl:0,br:0,gx:0,gy:0,jaw:0,sm:0,pk:0,biu:0,bdn:0,bou:0,yaw:0,pit:0,rol:0};
+const tgt={...st};
+const lerp=(a,b,t)=>a+(b-a)*t;
+function render(){
+  const s=S.smooth, k=1-s;
+  for(const key in st) st[key]=lerp(st[key],tgt[key],Math.max(.05,k));
+  $("bg").setAttribute("fill",S.bg);
+  const es=S.eyeSize;
+  const place=(g,x,y,bl)=>g.setAttribute("transform",`translate(${x},${y}) scale(${es},${es*(1-bl*S.blink*0.96)})`);
+  // screen-left eye / screen-right eye
+  const lx=190-S.spacing/2, rx=540+S.spacing/2;
+  place($("eL"),lx,250,st.bl); place($("eR"),rx,282,st.br);
+  for(const id of ["oL","oR"]) $(id).setAttribute("fill",S.fill);
+  for(const id of ["rL","rR"]){$(id).setAttribute("stroke",S.ring);$(id).setAttribute("stroke-width",S.ringW)}
+  const ps=S.pupSize;
+  const gx=st.gx*S.gaze, gy=st.gy*S.gaze;
+  $("pL").setAttribute("rx",105*ps);$("pL").setAttribute("ry",150*ps);$("pR").setAttribute("rx",102*ps);$("pR").setAttribute("ry",143*ps);
+  $("pL").setAttribute("cx",50+gx*70);$("pL").setAttribute("cy",gy*50);
+  $("pR").setAttribute("cx",-40+gx*70);$("pR").setAttribute("cy",-5+gy*50);
+  $("pL").setAttribute("fill",S.pupL);$("pR").setAttribute("fill",S.pupR);
+  const sp=$("spark");sp.setAttribute("transform",`translate(113,-76) scale(${S.sparkle})`);sp.setAttribute("fill",S.sparkCol);sp.style.display=S.sparkle>0?"":"none";
+  // mouth
+  const m=$("mouth"), w=(32+st.sm*50-st.pk*18)*S.mouthSize, open=st.jaw;
+  const c=(st.sm*34-8*(1-st.sm))*S.mouthSize;
+  let d;
+  if(open>0.08){const h=open*130*S.mouthSize;d=`M${-w} 0 Q0 ${c} ${w} 0 Q0 ${c+h*1.6} ${-w} 0Z`;m.setAttribute("fill",S.mouthCol)}
+  else{d=`M${-w} 0 Q0 ${c} ${w} 0`;m.setAttribute("fill","none")}
+  m.setAttribute("d",d);m.setAttribute("stroke",S.mouthCol);m.setAttribute("stroke-width",S.mouthW);
+  m.setAttribute("transform",`translate(${(lx+rx)/2+8},${470+ st.jaw*10})`);
+  // brows
+  const showB=S.brows>0;
+  for(const [id,x,y,side] of [["brL",lx,282*0+250,-1],["brR",rx,282,1]]){
+    const b=$(id);b.style.display=showB?"":"none";if(!showB)continue;
+    const lift=(st.biu*40+st.bou*30-st.bdn*30);
+    const yy=y-190*es-18-lift; const inner=(st.biu*18-st.bdn*14), outer=(st.bou*14);
+    const ix=x-side*60*es, ox=x+side*70*es;
+    b.setAttribute("d",`M${ix} ${yy-inner} Q${x} ${yy-8} ${ox} ${yy+10-outer}`);
+    b.setAttribute("stroke",S.browCol);b.setAttribute("stroke-width",Math.max(4,S.ringW*2));
+  }
+  // head
+  const h=S.head;
+  $("head").setAttribute("transform",`translate(${372+st.yaw*260*h},${251+st.pit*160*h}) rotate(${st.rol*h}) translate(-372,-251)`);
+  requestAnimationFrame(render);
+}
+render();
+
+// ---------- tracking ----------
+let landmarker,video=$("cam"),stream,lastT=-1;
+async function startCam(){
+  if(stream) stream.getTracks().forEach(t=>t.stop());
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:S.facing,width:640,height:480},audio:false});
+  video.srcObject=stream;await video.play();
+  video.style.display=S.preview?"block":"none";
+  video.style.transform=(S.facing==="user")?"scaleX(-1)":"none";
+}
+async function init(){
+  const {FaceLandmarker,FilesetResolver}=await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm");
+  const fs=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  const opts=del=>({baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",delegate:del},runningMode:"VIDEO",numFaces:1,outputFaceBlendshapes:true,outputFacialTransformationMatrixes:true});
+  try{landmarker=await FaceLandmarker.createFromOptions(fs,opts("GPU"))}
+  catch(e){landmarker=await FaceLandmarker.createFromOptions(fs,opts("CPU"))}
+}
+function loop(){
+  if(landmarker&&video.readyState>=2&&video.currentTime!==lastT){
+    lastT=video.currentTime;
+    const r=landmarker.detectForVideo(video,performance.now());
+    if(r.faceBlendshapes&&r.faceBlendshapes[0]){
+      const b={};r.faceBlendshapes[0].categories.forEach(c=>b[c.categoryName]=c.score);
+      const mir=S.mirror?1:-1;
+      // person's left/right -> screen eyes. Mirrored: screen-left eye = person's RIGHT eye
+      const bl=S.mirror?b.eyeBlinkRight:b.eyeBlinkLeft, br=S.mirror?b.eyeBlinkLeft:b.eyeBlinkRight;
+      tgt.bl=Math.min(1,bl*1.15);tgt.br=Math.min(1,br*1.15);
+      const toLeft=((b.eyeLookOutLeft+b.eyeLookInRight)-(b.eyeLookInLeft+b.eyeLookOutRight))/2;
+      tgt.gx=toLeft*mir*-1*-1;
+      tgt.gx=-toLeft*(S.mirror?-1:1)*-1; // positive = screen right
+      tgt.gy=((b.eyeLookDownLeft+b.eyeLookDownRight)-(b.eyeLookUpLeft+b.eyeLookUpRight))/2;
+      tgt.jaw=Math.min(1,b.jawOpen*1.3);
+      tgt.sm=Math.min(1,(b.mouthSmileLeft+b.mouthSmileRight)/1.6);
+      tgt.pk=Math.min(1,b.mouthPucker*1.2);
+      tgt.biu=b.browInnerUp;tgt.bdn=(b.browDownLeft+b.browDownRight)/2;tgt.bou=(b.browOuterUpLeft+b.browOuterUpRight)/2;
+      const M=r.facialTransformationMatrixes&&r.facialTransformationMatrixes[0];
+      if(M){const m=M.data;
+        const yaw=Math.atan2(-m[2],m[10]), pit=Math.asin(Math.max(-1,Math.min(1,m[6]))), rol=Math.atan2(-m[4],m[5]);
+        tgt.yaw=yaw*mir*-1; tgt.pit=-pit; tgt.rol=-rol*180/Math.PI*mir*-1;
+      }
+    }
+  }
+  requestAnimationFrame(loop);
+}
+$("go").onclick=async()=>{
+  $("go").disabled=true;$("msg").textContent="Loading face tracker… (needs internet, first load takes a few seconds)";
+  try{await startCam();await init();$("start").style.display="none";loop()}
+  catch(e){$("msg").textContent="Couldn't start: "+(e.message||e)+". Check camera permission and that the page is on https.";$("go").disabled=false}
+};
+$("bFlip").onclick=async()=>{S.facing=S.facing==="user"?"environment":"user";save();try{await startCam()}catch(e){}};
+</script>
+</body></html>
